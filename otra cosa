@@ -1,1 +1,455 @@
+# taskbiz_gui.py
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog
+import json
+import os
+
+# Archivo donde se guardarán los usuarios
+ARCHIVO_USUARIOS = "usuarios.json"
+
+def cargar_usuarios():
+    """Carga los usuarios desde usuarios.json"""
+    global usuarios
+    if os.path.exists(ARCHIVO_USUARIOS):
+        try:
+            with open(ARCHIVO_USUARIOS, "r") as f:
+                usuarios = json.load(f)
+        except:
+            usuarios = {}
+    else:
+        usuarios = {}
+
+def guardar_usuarios():
+    """Guarda los usuarios en usuarios.json"""
+    with open(ARCHIVO_USUARIOS, "w") as f:
+        json.dump(usuarios, f, indent=4)
+
+# ======================================
+# Base de datos temporal (memoria)
+# ======================================
+usuarios = {}         # {usuario: contraseña}
+ventas = []           # lista de floats
+gastos = []           # lista de floats
+tareas = []           # lista de {"texto": str, "completada": bool}
+inventario = []       # lista de {"nombre": str, "cantidad": int, "precio": float}
+usuario_actual = None
+
+# ======================================
+# Funciones lógicas (adaptadas)
+# ======================================
+def safe_float_input(prompt, title="Ingresar valor"):
+    try:
+        val = simpledialog.askstring(title, prompt)
+        if val is None:
+            return None
+        return float(val)
+    except:
+        messagebox.showerror("Error", "Valor inválido.")
+        return None
+
+def refresh_listbox(lb, items, formatter=lambda x: str(x)):
+    lb.delete(0, tk.END)
+    for it in items:
+        lb.insert(tk.END, formatter(it))
+
+# ======================================
+# App GUI
+# ======================================
+class TaskBizApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("TaskBiz")
+        self.geometry("700x450")
+        self.resizable(False, False)
+
+        # Container for frames
+        container = ttk.Frame(self)
+        container.pack(fill="both", expand=True)
+        self.frames = {}
+
+        for F in (LoginFrame, MainMenuFrame, VentasFrame, GastosFrame, TareasFrame,
+                  InventarioFrame, ReportesFrame, CrearCuentaFrame):
+            page_name = F.__name__
+            frame = F(parent=container, controller=self)
+            self.frames[page_name] = frame
+            frame.grid(row=0, column=0, sticky="nsew")
+
+        self.show_frame("LoginFrame")
+
+    def show_frame(self, name):
+        frame = self.frames[name]
+        frame.tkraise()
+        if hasattr(frame, "on_show"):
+            frame.on_show()
+
+# ======================================
+# Login Frame
+# ======================================
+class LoginFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=20)
+        self.controller = controller
+
+        ttk.Label(self, text="TaskBiz", font=("Arial", 24)).pack(pady=(0,10))
+        ttk.Label(self, text="Iniciar sesión", font=("Arial", 14)).pack(pady=(0,10))
+
+        self.user_var = tk.StringVar()
+        self.pass_var = tk.StringVar()
+
+        ttk.Label(self, text="Usuario:").pack(anchor="w")
+        ttk.Entry(self, textvariable=self.user_var).pack(fill="x")
+
+        ttk.Label(self, text="Contraseña:").pack(anchor="w", pady=(10,0))
+        ttk.Entry(self, textvariable=self.pass_var, show="*").pack(fill="x")
+
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(pady=15, fill="x")
+
+        ttk.Button(btn_frame, text="Iniciar sesión", command=self.login).pack(
+            side="left", expand=True, fill="x", padx=5
+        )
+        ttk.Button(btn_frame, text="Crear cuenta",
+                   command=lambda: controller.show_frame("CrearCuentaFrame")).pack(
+            side="left", expand=True, fill="x", padx=5
+        )
+
+    def login(self):
+        global usuario_actual
+        u = self.user_var.get().strip()
+        p = self.pass_var.get()
+        if u in usuarios and usuarios[u] == p:
+            usuario_actual = u
+            messagebox.showinfo("Bienvenido", f"✅ Bienvenido, {u}!")
+            self.controller.show_frame("MainMenuFrame")
+        else:
+            messagebox.showerror("Error", "Usuario o contraseña incorrectos.")
+
+
+# ======================================
+# Crear cuenta Frame
+# ======================================
+class CrearCuentaFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=20)
+        self.controller = controller
+
+        ttk.Label(self, text="Crear cuenta", font=("Arial", 18)).pack(pady=(0,10))
+        self.u_var = tk.StringVar()
+        self.p_var = tk.StringVar()
+
+        ttk.Label(self, text="Usuario:").pack(anchor="w")
+        ttk.Entry(self, textvariable=self.u_var).pack(fill="x")
+        ttk.Label(self, text="Contraseña:").pack(anchor="w", pady=(10,0))
+        ttk.Entry(self, textvariable=self.p_var, show="*").pack(fill="x")
+
+        ttk.Button(self, text="Crear", command=self.create).pack(pady=10)
+        ttk.Button(self, text="Volver", command=lambda: controller.show_frame("LoginFrame")).pack()
+
+    def create(self):
+        u = self.u_var.get().strip()
+        p = self.p_var.get()
+        if not u or not p:
+            messagebox.showerror("Error", "Completa usuario y contraseña.")
+            return
+        if u in usuarios:
+            messagebox.showerror("Error", "Ese usuario ya existe.")
+            return
+        usuarios[u] = p
+        guardar_usuarios()
+        messagebox.showinfo("Listo", "Cuenta creada con éxito.")
+        self.controller.show_frame("LoginFrame")
+
+        
+
+# ======================================
+# Main Menu Frame
+# ======================================
+class MainMenuFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=20)
+        self.controller = controller
+
+        ttk.Label(self, text="Panel Principal - TaskBiz", font=("Arial", 18)).pack(pady=(0,10))
+        top_frame = ttk.Frame(self)
+        top_frame.pack(fill="x", pady=(0,10))
+
+        ttk.Button(top_frame, text="Registrar venta", command=lambda: controller.show_frame("VentasFrame")).pack(side="left", expand=True, fill="x", padx=5)
+        ttk.Button(top_frame, text="Registrar gasto", command=lambda: controller.show_frame("GastosFrame")).pack(side="left", expand=True, fill="x", padx=5)
+        ttk.Button(top_frame, text="Tareas", command=lambda: controller.show_frame("TareasFrame")).pack(side="left", expand=True, fill="x", padx=5)
+
+        mid_frame = ttk.Frame(self)
+        mid_frame.pack(fill="x", pady=(10,0))
+        ttk.Button(mid_frame, text="Inventario", command=lambda: controller.show_frame("InventarioFrame")).pack(side="left", expand=True, fill="x", padx=5)
+        ttk.Button(mid_frame, text="Reportes", command=lambda: controller.show_frame("ReportesFrame")).pack(side="left", expand=True, fill="x", padx=5)
+        ttk.Button(mid_frame, text="Calculadora de ganancias", command=self.show_ganancias).pack(side="left", expand=True, fill="x", padx=5)
+
+        ttk.Button(self, text="Cerrar sesión", command=self.logout).pack(pady=(20,0))
+
+    def show_ganancias(self):
+        total_v = sum(ventas)
+        total_g = sum(gastos)
+        gan = total_v - total_g
+        messagebox.showinfo("Ganancias", f"Total ventas: ${total_v}\nTotal gastos: ${total_g}\nGanancia neta: ${gan}")
+
+    def logout(self):
+        global usuario_actual
+        usuario_actual = None
+        self.controller.show_frame("LoginFrame")
+
+# ======================================
+# Ventas Frame
+# ======================================
+class VentasFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Registrar Ventas", font=("Arial", 16)).pack(pady=(0,10))
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=(0,10))
+        ttk.Button(btn_frame, text="Agregar venta", command=self.add_venta).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Volver", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right", padx=5)
+
+        self.lb = tk.Listbox(self, height=12)
+        self.lb.pack(fill="both", expand=True, pady=(5,0))
+
+    def on_show(self):
+        refresh_listbox(self.lb, ventas, formatter=lambda v: f"${v:.2f}")
+
+    def add_venta(self):
+        monto = safe_float_input("Ingresa el valor de la venta:")
+        if monto is None:
+            return
+        ventas.append(monto)
+        messagebox.showinfo("OK", f"Venta registrada: ${monto}")
+        refresh_listbox(self.lb, ventas, formatter=lambda v: f"${v:.2f}")
+
+# ======================================
+# Gastos Frame
+# ======================================
+class GastosFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Registrar Gastos", font=("Arial", 16)).pack(pady=(0,10))
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=(0,10))
+        ttk.Button(btn_frame, text="Agregar gasto", command=self.add_gasto).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Volver", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right", padx=5)
+
+        self.lb = tk.Listbox(self, height=12)
+        self.lb.pack(fill="both", expand=True, pady=(5,0))
+
+    def on_show(self):
+        refresh_listbox(self.lb, gastos, formatter=lambda v: f"${v:.2f}")
+
+    def add_gasto(self):
+        monto = safe_float_input("Ingresa el valor del gasto:")
+        if monto is None:
+            return
+        gastos.append(monto)
+        messagebox.showinfo("OK", f"Gasto registrado: ${monto}")
+        refresh_listbox(self.lb, gastos, formatter=lambda v: f"${v:.2f}")
+
+# ======================================
+# Tareas Frame
+# ======================================
+class TareasFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Lista de Tareas", font=("Arial", 16)).pack(pady=(0,10))
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=(0,10))
+
+        ttk.Button(btn_frame, text="Agregar tarea", command=self.add_tarea).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Marcar completada", command=self.complete_tarea).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Eliminar tarea", command=self.delete_tarea).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Volver", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right", padx=5)
+
+        self.lb = tk.Listbox(self, height=14)
+        self.lb.pack(fill="both", expand=True, pady=(5,0))
+
+    def on_show(self):
+        refresh_listbox(self.lb, tareas, formatter=lambda t: f"[{'✔' if t['completada'] else ' '}] {t['texto']}")
+
+    def add_tarea(self):
+        texto = simpledialog.askstring("Nueva tarea", "Escribe la tarea:")
+        if texto and texto.strip():
+            tareas.append({"texto": texto.strip(), "completada": False})
+            refresh_listbox(self.lb, tareas, formatter=lambda t: f"[{'✔' if t['completada'] else ' '}] {t['texto']}")
+        else:
+            messagebox.showerror("Error", "Tarea vacía o cancelada.")
+
+    def complete_tarea(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showwarning("Atención", "Selecciona una tarea primero.")
+            return
+        idx = sel[0]
+        tareas[idx]["completada"] = True
+        refresh_listbox(self.lb, tareas, formatter=lambda t: f"[{'✔' if t['completada'] else ' '}] {t['texto']}")
+
+    def delete_tarea(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showwarning("Atención", "Selecciona una tarea primero.")
+            return
+        idx = sel[0]
+        tareas.pop(idx)
+        refresh_listbox(self.lb, tareas, formatter=lambda t: f"[{'✔' if t['completada'] else ' '}] {t['texto']}")
+
+# ======================================
+# Inventario Frame
+# ======================================
+class InventarioFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Inventario", font=("Arial", 16)).pack(pady=(0,10))
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=(0,10))
+
+        ttk.Button(btn_frame, text="Agregar producto", command=self.add_producto).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Editar cantidad", command=self.edit_cantidad).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Eliminar producto", command=self.delete_producto).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Volver", command=lambda: controller.show_frame("MainMenuFrame")).pack(side="right", padx=5)
+
+        self.lb = tk.Listbox(self, height=14)
+        self.lb.pack(fill="both", expand=True, pady=(5,0))
+
+    def on_show(self):
+        refresh_listbox(self.lb, inventario, formatter=lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+
+    def add_producto(self):
+        nombre = simpledialog.askstring("Producto", "Nombre del producto:")
+        if not nombre:
+            messagebox.showerror("Error", "Nombre inválido.")
+            return
+        try:
+            cantidad = int(simpledialog.askstring("Producto", "Cantidad:"))
+            precio = float(simpledialog.askstring("Producto", "Precio:"))
+        except:
+            messagebox.showerror("Error", "Valores inválidos.")
+            return
+        inventario.append({"nombre": nombre.strip(), "cantidad": cantidad, "precio": precio})
+        refresh_listbox(self.lb, inventario, formatter=lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+
+    def edit_cantidad(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showwarning("Atención", "Selecciona un producto.")
+            return
+        idx = sel[0]
+        try:
+            nueva = int(simpledialog.askstring("Editar", "Nueva cantidad:"))
+        except:
+            messagebox.showerror("Error", "Valor inválido.")
+            return
+        inventario[idx]["cantidad"] = nueva
+        refresh_listbox(self.lb, inventario, formatter=lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+
+    def delete_producto(self):
+        sel = self.lb.curselection()
+        if not sel:
+            messagebox.showwarning("Atención", "Selecciona un producto.")
+            return
+        idx = sel[0]
+        inventario.pop(idx)
+        refresh_listbox(self.lb, inventario, formatter=lambda p: f"{p['nombre']} | Cant: {p['cantidad']} | Precio: ${p['precio']:.2f}")
+
+# ======================================
+# Reportes Frame
+# ======================================
+class ReportesFrame(ttk.Frame):
+    def __init__(self, parent, controller):
+        super().__init__(parent, padding=10)
+        self.controller = controller
+
+        ttk.Label(self, text="Reportes", font=("Arial", 16)).pack(pady=(0,10))
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x", pady=(0,10))
+
+        ttk.Button(btn_frame, text="Reporte Ventas", command=self.reporte_ventas).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Reporte Gastos", command=self.reporte_gastos).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Reporte General", command=self.reporte_general).pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Historial Completo", command=self.historial).pack(side="left", padx=5)
+        ttk.Button(self, text="Volver", command=lambda: controller.show_frame("MainMenuFrame")).pack(pady=(10,0))
+
+        self.txt = tk.Text(self, height=15, state="disabled")
+        self.txt.pack(fill="both", expand=True, pady=(10,0))
+
+    def set_text(self, text):
+        self.txt.configure(state="normal")
+        self.txt.delete("1.0", tk.END)
+        self.txt.insert(tk.END, text)
+        self.txt.configure(state="disabled")
+
+    def reporte_ventas(self):
+        if not ventas:
+            messagebox.showinfo("Ventas", "No hay ventas registradas.")
+            return
+        total = sum(ventas)
+        promedio = total / len(ventas)
+        mayor = max(ventas)
+        menor = min(ventas)
+        text = (f"===== Reporte de Ventas =====\n"
+                f"Total ventas: ${total:.2f}\n"
+                f"Promedio por venta: ${promedio:.2f}\n"
+                f"Venta mayor: ${mayor:.2f}\n"
+                f"Venta menor: ${menor:.2f}\n")
+        self.set_text(text)
+
+    def reporte_gastos(self):
+        if not gastos:
+            messagebox.showinfo("Gastos", "No hay gastos registrados.")
+            return
+        total = sum(gastos)
+        promedio = total / len(gastos)
+        mayor = max(gastos)
+        menor = min(gastos)
+        text = (f"===== Reporte de Gastos =====\n"
+                f"Total gastos: ${total:.2f}\n"
+                f"Promedio por gasto: ${promedio:.2f}\n"
+                f"Gasto mayor: ${mayor:.2f}\n"
+                f"Gasto menor: ${menor:.2f}\n")
+        self.set_text(text)
+
+    def reporte_general(self):
+        total_v = sum(ventas)
+        total_g = sum(gastos)
+        gan = total_v - total_g
+        estado = "Tu negocio va bien." if gan > 0 else ("Estás en pérdidas." if gan < 0 else "Punto de equilibrio.")
+        text = (f"===== Reporte General =====\n"
+                f"Total ventas: ${total_v:.2f}\n"
+                f"Total gastos: ${total_g:.2f}\n"
+                f"Ganancia neta: ${gan:.2f}\n\n{estado}\n")
+        self.set_text(text)
+
+    def historial(self):
+        lines = ["===== Historial Completo =====\n", "Ventas:\n"]
+        if not ventas:
+            lines.append(" - No hay ventas.\n")
+        else:
+            for i, v in enumerate(ventas, 1):
+                lines.append(f" {i}. ${v:.2f}\n")
+        lines.append("\nGastos:\n")
+        if not gastos:
+            lines.append(" - No hay gastos.\n")
+        else:
+            for i, g in enumerate(gastos, 1):
+                lines.append(f" {i}. ${g:.2f}\n")
+        self.set_text("".join(lines))
+
+# ======================================
+# Ejecutar App
+# ======================================
+
+if __name__ == "__main__":
+    cargar_usuarios()  # <--- AGREGAR ESTO
+    app = TaskBizApp()
+    app.mainloop()
 
